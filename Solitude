@@ -1,0 +1,433 @@
+#include <Wire.h>
+#include <Adafruit_Sensor.h>
+#include <Adafruit_INA219.h>
+#include <SoftwareSerial.h>
+#include <DHT.h>
+
+#include <Adafruit_BME280.h>
+
+#include <OneWire.h>
+#include <DallasTemperature.h>  //DS18B20
+
+#include <SPI.h>
+#include <LoRa.h>
+
+//DHT22 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+//Constants
+#define DHTPIN 27          // what pin we're connected to
+#define DHTTYPE DHT22      // DHT 22  (AM2302)
+DHT dht(DHTPIN, DHTTYPE);  //// Initialize DHT sensor for normal 16mhz Arduino
+
+float dhtTemperature = 0;
+float dhtHumidity = 0;
+
+
+void setDHT() {
+  //Read data and store it to variables hum and temp
+  dhtHumidity = dht.readHumidity();
+  dhtTemperature = dht.readTemperature();
+}
+
+void printDHT() {
+  Serial.print("Humidity = ");
+  Serial.print(dhtHumidity);
+  Serial.print("Temperature = ");
+  Serial.print(dhtTemperature);
+  Serial.println("ºC");
+}
+
+//BME280 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+#define SEALEVELPRESSURE_HPA (1013.25)
+
+Adafruit_BME280 bme;  // I2C
+
+float bmeTemperature;
+float bmePressure;
+float bmeHumidity;
+float bmeAltitude;
+
+void setBMEValues() {
+  try {
+    bmeTemperature = bme.readTemperature();                //Celcius
+    bmePressure = bme.readPressure() / 100.0F;             // hPa
+    bmeHumidity = bme.readHumidity();                      // %
+    bmeAltitude = bme.readAltitude(SEALEVELPRESSURE_HPA);  // meter
+  } catch (String error) {
+    Serial.println("Error BME: " + error);
+  }
+}
+
+void printBMEValues() {
+  Serial.print("Temperature = ");
+  Serial.print(bmeTemperature);
+  Serial.println(" *C");
+
+  Serial.print("Pressure = ");
+  Serial.print(bmePressure);
+  Serial.println(" hPa");
+
+  Serial.print("Approx. Altitude = ");
+  Serial.print(bmeAltitude);
+  Serial.println(" m");
+
+  Serial.print("Humidity = ");
+  Serial.print(bmeHumidity);
+  Serial.println(" %");
+}
+
+//DS18B20 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+// GPIO where the DS18B20 is connected to
+const int waterTemperaturePin = 4;
+// Setup a oneWire instance to communicate with any OneWire devices
+OneWire oneWire(waterTemperaturePin);
+// Pass our oneWire reference to Dallas Temperature sensor
+DallasTemperature sensors(&oneWire);
+
+float waterTemperature = 0;
+
+void setWaterTemperature() {
+  sensors.requestTemperatures();
+  waterTemperature = sensors.getTempCByIndex(0);
+}
+
+
+void printWaterTemperature() {
+  Serial.print("Water Temperature = ");
+  Serial.print(waterTemperature);
+  Serial.println("ºC");
+}
+
+
+//pH Sensor +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+const int PH_PIN = 33;
+float ph;
+float PH_ADC_RAW = 0;
+
+void setPH() {
+  for (int i = 0; i < 800; i++) {
+    PH_ADC_RAW += analogRead(PH_PIN);
+  }
+  PH_ADC_RAW /= 800;
+  //Serial.println(PH_ADC_RAW);
+  ph = 15.5942 - 0.0051167 * PH_ADC_RAW;
+  //ph = -0.2668 * PH_ADC_RAW + 519.93;
+}
+
+
+void printPH() {
+  Serial.print("PH_ADC_RAW = ");
+  Serial.println(PH_ADC_RAW);
+  Serial.print("pH = ");
+  Serial.println(ph);
+}
+
+//TDS Sensor +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+const int TDS_PIN = 32;
+float salinity;
+float TDS_ADC_RAW = 0;
+
+void setSalinity() {
+  for (int i = 0; i < 800; i++) {
+    TDS_ADC_RAW += analogRead(TDS_PIN);
+  }
+  TDS_ADC_RAW /= 800;
+  //Serial.println(TDS_ADC_RAW);
+  //salinity = 1E-06 * TDS_ADC_RAW * TDS_ADC_RAW + 0.0266 * TDS_ADC_RAW + 0.9853;
+  //salinity = 0.1294 * TDS_ADC_RAW + 21.266 ;
+  salinity = 0.0176 * TDS_ADC_RAW - 6.9707;
+} 
+
+
+void printSalinitas() {
+  Serial.print("TDS_ADC_RAW = ");
+  Serial.println(TDS_ADC_RAW);
+  Serial.print("Salinitas = ");
+  Serial.println(salinity);
+}
+
+
+//DO Sensor +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+#define DO_PIN 25
+
+#define VREF 3300     //VREF (mv)
+#define ADC_RES 4095  //ADC Resolution
+
+//Single-point calibration Mode=0
+//Two-point calibration Mode=1
+#define TWO_POINT_CALIBRATION 0
+
+#define READ_TEMP (25)  //Current water temperature ℃, Or temperature sensor function
+
+//Single point calibration needs to be filled CAL1_V and CAL1_T
+#define CAL1_V (269)  //mv
+#define CAL1_T (25)    //℃
+//Two-point calibration needs to be filled CAL2_V and CAL2_T
+//CAL1 High temperature point, CAL2 Low temperature point
+#define CAL2_V (1300)  //mv
+#define CAL2_T (15)    //℃
+
+const uint16_t DO_Table[41] = {
+  14460, 14220, 13820, 13440, 13090, 12740, 12420, 12110, 11810, 11530,
+  11260, 11010, 10770, 10530, 10300, 10080, 9860, 9660, 9460, 9270,
+  9080, 8900, 8730, 8570, 8410, 8250, 8110, 7960, 7820, 7690,
+  7560, 7430, 7300, 7180, 7070, 6950, 6840, 6730, 6630, 6530, 6410
+};
+
+uint8_t Temperaturet;
+uint16_t DO_ADC_RAW;
+uint16_t DO_ADC_Voltage;
+uint16_t DO;
+
+int16_t readDO(uint32_t voltage_mv, uint8_t temperature_c) {
+#if TWO_POINT_CALIBRATION == 00
+  uint16_t V_saturation = (uint32_t)CAL1_V + (uint32_t)35 * temperature_c - (uint32_t)CAL1_T * 35;
+  return (voltage_mv * DO_Table[temperature_c] / V_saturation);
+#else
+  uint16_t V_saturation = (int16_t)((int8_t)temperature_c - CAL2_T) * ((uint16_t)CAL1_V - CAL2_V) / ((uint8_t)CAL1_T - CAL2_T) + CAL2_V;
+  return (voltage_mv * DO_Table[temperature_c] / V_saturation);
+#endif
+}
+
+void setDO() {
+  Temperaturet = (uint8_t)READ_TEMP;
+  DO_ADC_RAW = analogRead(DO_PIN);
+  DO_ADC_Voltage = uint32_t(VREF) * DO_ADC_RAW / ADC_RES;
+
+  DO = readDO(DO_ADC_Voltage, Temperaturet);
+}
+
+
+void printDO() {
+  //Serial.print("DO Temperaturet:\t" + String(Temperaturet) + "\t");
+  //Serial.print("DO ADC RAW:\t" + String(DO_ADC_RAW) + "\t");
+  //Serial.print("DO ADC Voltage:\t" + String(DO_ADC_Voltage) + "\t");
+  Serial.println("DO_ADC_RAW:\t" + String(DO_ADC_RAW));
+  Serial.println("DO_ADC_Voltage:\t" + String(DO_ADC_Voltage));
+
+  Serial.println("DO:\t" + String(DO));
+}
+
+
+// // INA219 Sensor +++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Adafruit_INA219 ina219(0x41);
+float shuntvoltage = 0;
+float busvoltage = 0;
+float current_mA = 0;
+float loadvoltage = 0;
+float power_mW = 0;
+
+void setVoltage() {
+   try {
+     shuntvoltage = ina219.getShuntVoltage_mV();
+     busvoltage = ina219.getBusVoltage_V();
+     current_mA = ina219.getCurrent_mA();
+     power_mW = ina219.getPower_mW();
+     loadvoltage = busvoltage + (shuntvoltage / 1000);
+   } catch (String error) {
+     Serial.println("Error Voltage: " + error);
+   }
+}
+
+
+void printVoltage() {
+   Serial.print("bus voltage = ");
+   Serial.println(busvoltage);
+   Serial.print("shunt voltage = ");
+   Serial.println(shuntvoltage);
+   Serial.print("load voltage");
+   Serial.println(loadvoltage);
+   Serial.print("current mA = ");
+   Serial.println(current_mA);
+   Serial.print("power mW = ");
+   Serial.println(power_mW);
+}
+
+//LoRa +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+// - Pin configs -
+#define ss 5
+#define rst 12
+#define dio0 2
+
+void startLora() {
+  Serial.println("LoRa Sender");
+  // Setup LoRa transceiver module
+  LoRa.setPins(ss, rst, dio0);
+  LoRa.setTxPower(23, false);
+  //LoRa.setSpreadingFactor(12);
+  //LoRa.setSignalBandwidth(62.5E3);
+
+  if (!LoRa.begin(915E6)) {
+    Serial.println("Starting LoRa failed!");
+    ESP.restart();
+  } else {
+    Serial.println("Starting LoRa successful");
+  }
+}
+
+
+void i2cScan() {
+  byte error, address;
+  int nDevices;
+  Serial.println("Scanning...");
+  nDevices = 0;
+  for (address = 1; address < 127; address++) {
+    Wire.beginTransmission(address);
+    error = Wire.endTransmission();
+    if (error == 0) {
+      Serial.print("I2C device found at address 0x");
+      if (address<16) {
+         Serial.print("0");
+      }
+      Serial.println(address,HEX);
+      nDevices++;
+    } else if (error == 4) {
+      Serial.print("Unknow error at address 0x");
+      if (address < 16) {
+        Serial.print("0");
+      }
+      Serial.println(address, HEX);
+    }
+  }
+  if (nDevices == 0) {
+    Serial.println("No I2C devices found\n");
+  }
+  // else {
+  //   Serial.println("done\n");
+  // }
+}
+
+void setup() {
+  Serial.begin(115200);
+  
+
+  //Relay +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  pinMode(26, OUTPUT);
+  digitalWrite(26, LOW);  //set pin LOW (Switch Closed)
+  
+  Wire.begin();
+
+  i2cScan();
+
+  //LoRa +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  startLora();
+
+  //INA219 +++++++++++++++++++++++++++++
+   try {
+     if (!ina219.begin()) {
+       Serial.println("Failed to find INA219 chip");
+       //while (1) { delay(10); }
+     }
+   } catch (String error) {
+     Serial.println("Error Voltage: " + error);
+   }
+
+  //DHT22 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  dht.begin();
+  
+  //BME280 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  Serial.println("Starting BME280");
+  bool BMEstatus;
+
+  BMEstatus = bme.begin(0x76);
+
+  if (!BMEstatus) {
+    Serial.println("Could not find a valid BME280 sensor, check wiring!");
+  }
+  
+  //DS18B20 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  // Start the DS18B20 sensor
+  pinMode(waterTemperaturePin, INPUT);
+  sensors.begin();
+
+  //pH Sensor +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  pinMode(PH_PIN, INPUT);
+
+  // Voltage Sensor +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  // set the ADC attenuation to 11 dB (up to ~3.3V input)
+  analogSetAttenuation(ADC_11db);
+
+  // // Sleep Configuration
+  // //esp_sleep_enable_timer_wakeup(1800E6);
+  esp_sleep_enable_timer_wakeup(30E6);
+}
+
+void loop() {
+  //Set relay pin LOW (Switch closed)
+  //digitalWrite(25, LOW);
+  /*
+  if (millis() - startTime > restartTime) {
+    ESP.restart();
+  }
+  
+  Serial.println(millis() - startTime);
+  */
+  //DS18B20 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  setWaterTemperature();
+  // printWaterTemperature();  //remove comment on the function to use it.
+  if (waterTemperature < 84.00) {
+    //DHT22 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+    setDHT();
+    // printDHT();
+    
+    //BME280 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+    setBMEValues();
+    //  printBMEValues();  //remove comment on the function to use it.
+
+    //Salinitas +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+    setSalinity();
+    //  printSalinitas();
+
+    //pH Sensor +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+    setPH();
+    //  printPH();  //remove comment on the function to use it.
+
+    //DO Sensor +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+    setDO();
+      printDO();  //remove comment on the function to use it.
+
+    // // Voltage Sensor ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+    // // setVoltage();
+    // //  printVoltage();
+
+    String message = "ID=Aceh_Solitude-1";
+    message += "&GROUP=colabs";
+    //message += "&deviceid=PA00";
+    message += "&loc=BlangSitungkoh";
+    message += "&long=5.6691075";
+    message += "&lat=95.0906248";
+    message += "&iT=" + String(bmeTemperature);
+    message += "&iH=" + String(bmeHumidity);
+    message += "&iP=" + String(bmePressure);
+    message += "&iA=" + String(bmeAltitude);
+    message += "&eT=" + String(dhtTemperature);
+    message += "&eH=" + String(dhtHumidity);
+    message += "&wT=" + String(waterTemperature);
+    message += "&pH=" + String(ph);
+    message += "&DO=" + String(DO);
+    message += "&Sal=" + String(salinity);
+    message += "&bV=" + String(busvoltage);
+    message += "&sV=" + String(shuntvoltage);
+    message += "&lV=" + String(loadvoltage);
+    message += "&mA=" + String(current_mA);
+    message += "&mW=" + String(power_mW);
+
+    // message += "&softwaretype=prototype-00";
+    Serial.print("Sending packet: ");
+    Serial.println(message);
+    // send packet
+    LoRa.beginPacket();
+    LoRa.print(message);
+    LoRa.endPacket();
+
+    delay(500);
+    digitalWrite(26, HIGH);  //Set relay pin HIGH (Circuit Opened)
+
+    Wire.end();
+    LoRa.end();
+    Serial.end();
+
+    delay(100);
+
+    esp_deep_sleep_start();
+  }
+}
